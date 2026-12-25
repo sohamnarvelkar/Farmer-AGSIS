@@ -1,0 +1,60 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: agsis_postgres
+    restart: always
+    environment:
+      POSTGRES_USER: agsis_user
+      POSTGRES_PASSWORD: agsis_password
+      POSTGRES_DB: agsis_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agsis_user -d agsis_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: agsis_backend
+    restart: always
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://agsis_user:agsis_password@postgres:5432/agsis_db
+      - SECRET_KEY=agsis-production-secret-key-32chars-min-change
+      - LLM_PROVIDER=google
+      - LLM_API_KEY=${LLM_API_KEY:-}
+      - LLM_MODEL=gemini-2.0-flash
+      - LANGSMITH_TRACING=false
+      - CHROMA_PERSIST_DIRECTORY=/app/chroma_db
+      - FRONTEND_URL=http://localhost:5173
+      - BACKEND_URL=http://localhost:8000
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - chroma_data:/app/chroma_db
+      - ./temp_uploads:/app/temp_uploads
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: agsis_frontend
+    restart: always
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
+  chroma_data:

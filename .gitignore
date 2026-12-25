@@ -1,0 +1,66 @@
+# Environment & Secrets (NEVER commit .env or keys; keep .env.example)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+secrets/
+*credentials*.json
+*service_account*.json
+
+# Python & Virtual Environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+env/
+ENV/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+*.log
+
+# Node & Frontend Build
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.local
+
+# Local Databases (SQLite)
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Vector Store (ChromaDB)
+chroma_db/
+backend/chroma_db/
+
+# Temporary Uploads & OCR Artifacts
+temp_uploads/
+backend/temp_uploads/
+uploads/
+
+# Agent / IDE / OS
+.gemini/
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Docker Local Overrides
+*.override.yml
