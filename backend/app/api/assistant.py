@@ -12,7 +12,7 @@ from app.schemas.schemas import ChatRequest, ChatResponse
 from app.core.security import get_current_user_id
 from app.core.config import settings
 from app.core.i18n import msg, norm_lang
-from app.agents.chat_agent import run_autonomous_chat_agent
+from app.agents.chat_agent import run_autonomous_chat_agent, detect_message_language
 from app.services.scheme_service import get_all_schemes_from_db
 from app.services.scheme_seed import SEED_SCHEMES
 
@@ -236,7 +236,7 @@ async def chat(
 ):
     """AI assistant chat endpoint."""
     session_id = request.session_id or str(uuid.uuid4())
-    lang = norm_lang(request.language)
+    lang = detect_message_language(request.message, request.language)
 
     if session_id not in _conversations:
         _conversations[session_id] = []
@@ -254,9 +254,15 @@ async def chat(
             "age": db_prof.age,
             "gender": db_prof.gender,
             "occupation": db_prof.occupation,
+            "farmer_category": db_prof.farmer_category,
+            "land_holding_acres": db_prof.land_holding_acres,
+            "land_ownership_type": db_prof.land_ownership_type,
+            "primary_crops": db_prof.primary_crops,
+            "irrigation_source": db_prof.irrigation_source,
+            "has_kcc": db_prof.has_kcc,
+            "has_pm_kisan_registration": db_prof.has_pm_kisan_registration,
             "annual_income": db_prof.annual_income,
             "income_range": db_prof.income_range,
-            "education_level": db_prof.education_level,
             "caste_category": db_prof.caste_category,
             "primary_goal": db_prof.primary_goal,
         }

@@ -17,6 +17,40 @@ from app.rag.retriever import retrieve_scheme_evidence
 logger = logging.getLogger("agsis.agents.chat_agent")
 
 
+def detect_message_language(message: str, requested_lang: str = "en") -> str:
+    """
+    Detect Hindi ('hi') or Marathi ('mr') from Devanagari text so that
+    Hindi/Marathi queries always receive Hindi/Marathi responses respectively.
+    """
+    req = norm_lang(requested_lang)
+    has_devanagari = bool(re.search(r"[\u0900-\u097f]", message or ""))
+    if not has_devanagari:
+        return req
+
+    text = message.lower()
+    marathi_markers = (
+        "मी", "तुम्ही", "माझ", "आहे", "नाही", "कसे", "कसा", "कशी", "सांगा",
+        "मिळेल", "मिळतील", "करायच", "शेतकरी", "शेती", "ठिबक", "तुषार", "पाहिजे",
+        "बद्दल", "कोणत्या", "योजने", "पीक विमा", "कर्ज", "सौर", "कागदपत्रे", "हवा", "हवी",
+    )
+    hindi_markers = (
+        "मैं", "हूँ", "हूं", "है", "हैं", "नहीं", "कैसे", "बताएं", "बताइए", "चाहिए",
+        "किसान", "खेती", "योजनाएं", "योजनाओं", "के लिए", "मिलेंगे", "मिलेगा", "करें",
+        "दस्तावेज", "फसल बीमा", "सोलर", "सिंचाई", "क्या", "कौन",
+    )
+
+    mr_score = sum(2 for m in marathi_markers if m in text)
+    hi_score = sum(2 for h in hindi_markers if h in text)
+    if "\u0933" in text:  # 'ळ' is characteristic of Marathi
+        mr_score += 4
+
+    if mr_score > hi_score:
+        return "mr"
+    if hi_score > mr_score:
+        return "hi"
+    return req if req in ("hi", "mr") else "hi"
+
+
 def _extract_profile_cues(message: str, base_profile: Optional[dict]) -> dict:
     """Merge saved farmer profile with any agricultural/demographic cues mentioned in chat."""
     profile = dict(base_profile or {})
@@ -131,6 +165,58 @@ def _match_schemes(query: str, schemes: List[dict], rag_chunks: List[dict], limi
     return [item[1] for item in scored[:limit]]
 
 
+_SCHEME_BENEFIT_I18N = {
+    "PM-KISAN": {
+        "hi": "प्रति वर्ष ₹6,000 (₹2,000 की 3 समान किश्तों में सीधे बैंक खाते में DBT)",
+        "mr": "दरवर्षी ₹6,000 (₹2,000 च्या 3 समान हप्त्यांमध्ये थेट बँक खात्यात DBT)",
+    },
+    "MAHA-NAMO-SHETKARI": {
+        "hi": "पीएम-किसान के ₹6,000 के अतिरिक्त महाराष्ट्र सरकार की ओर से ₹6,000/वर्ष (कुल ₹12,000/वर्ष)",
+        "mr": "पीएम-किसानच्या ₹6,000 व्यतिरिक्त महाराष्ट्र शासनाकडून ₹6,000/वर्ष (एकूण ₹12,000/वर्ष)",
+    },
+    "PMFBY": {
+        "hi": "प्राकृतिक आपदा, सूखा, बाढ़ या कीट से फसल नुकसान पर पूरा बीमा कवर; किसान प्रीमियम केवल 2% (खरीफ), 1.5% (रबी)",
+        "mr": "नैसर्गिक आपत्ती, दुष्काळ, पूर किंवा किडीमुळे पीक नुकसानीवर पूर्ण विमा संरक्षण; शेतकरी हप्ता फक्त 2% (खरीप), 1.5% (रब्बी)",
+    },
+    "KCC-INTEREST-SUBVENTION": {
+        "hi": "₹3 लाख तक का अल्पकालिक फसल ऋण समय पर चुकाने पर प्रभावी 4% वार्षिक ब्याज दर; ₹1.60–2 लाख तक बिना गारंटी ऋण",
+        "mr": "₹3 लाखांपर्यंतचे पीक कर्ज वेळेवर परतफेड केल्यास प्रभावी 4% वार्षिक व्याजदर; ₹1.60–2 लाखांपर्यंत विनातारण कर्ज",
+    },
+    "PM-KUSUM": {
+        "hi": "सोलर कृषि पंप (2 HP से 7.5 HP) लगाने पर 60% तक सरकारी सब्सिडी और 30% बैंक ऋण सुविधा",
+        "mr": "सौर कृषी पंप (2 HP ते 7.5 HP) बसवण्यासाठी 60% पर्यंत सरकारी अनुदान आणि 30% बँक कर्ज सुविधा",
+    },
+    "PMKSY-PER-DROP-MORE-CROP": {
+        "hi": "ड्रिप (टपक) और स्प्रिंकलर सिंचाई प्रणाली पर लघु/सीमांत किसानों को 55% और अन्य किसानों को 45% सब्सिडी",
+        "mr": "ठिबक आणि तुषार सिंचन संचावर अल्प व अत्यल्प भूधारक शेतकऱ्यांना 55% आणि इतर शेतकऱ्यांना 45% अनुदान",
+    },
+    "SMAM-FARM-MECHANIZATION": {
+        "hi": "ट्रैक्टर, पावर टिलर, रोटावेटर व कृषि यंत्रों पर 40%–50% सब्सिडी (FPO/CHC के लिए 80% तक)",
+        "mr": "ट्रॅक्टर, पॉवर टिलर, रोटाव्हेटर व कृषी अवजारांवर 40%–50% अनुदान (FPO/CHC साठी 80% पर्यंत)",
+    },
+    "SOIL-HEALTH-CARD": {
+        "hi": "हर 2 वर्ष में मिट्टी के 12 पोषक तत्वों की निःशुल्क जांच और फसल-वार खाद की सिफारिश",
+        "mr": "दर 2 वर्षांनी जमिनीच्या 12 घटकांची मोफत तपासणी आणि पीकनिहाय खत शिफारस",
+    },
+    "PM-KMY": {
+        "hi": "60 वर्ष की आयु के बाद ₹3,000 प्रति माह सुनिश्चित किसान पेंशन (18–40 वर्ष के लघु एवं सीमांत किसानों के लिए)",
+        "mr": "वयाच्या 60 वर्षांनंतर दरमहा ₹3,000 निश्चित शेतकरी पेन्शन (18–40 वयोगटातील अल्प व अत्यल्प भूधारक शेतकऱ्यांसाठी)",
+    },
+    "MAHA-POKHARA": {
+        "hi": "खेत तालाब, ड्रिप, शेडनेट और जलवायु-अनुकूल खेती के लिए लघु/सीमांत/SC/ST/महिला किसानों को 75% तक सब्सिडी",
+        "mr": "शेततळे, ठिबक, शेडनेट व हवामान-अनुकूल शेतीसाठी अल्पभूधारक/SC/ST/महिला शेतकऱ्यांना 75% पर्यंत अनुदान",
+    },
+    "MAHA-BIRSA-MUNDA-KRISHI": {
+        "hi": "महाराष्ट्र के अनुसूचित जनजाति (ST) किसानों को नए सिंचाई कुएं के लिए ₹4,00,000 तक और पंप/पाइपलाइन सब्सिडी",
+        "mr": "महाराष्ट्रातील अनुसूचित जमाती (ST) शेतकऱ्यांना नवीन सिंचन विहिरीसाठी ₹4,00,000 पर्यंत व पंप/पाइपलाइन अनुदान",
+    },
+    "PKVY-ORGANIC-FARMING": {
+        "hi": "जैविक खेती क्लस्टर के लिए 3 वर्षों में ₹31,500 प्रति हेक्टेयर सहायता (PGS-India प्रमाणन सहित)",
+        "mr": "सेंद्रिय शेती गटासाठी 3 वर्षांत प्रति हेक्टर ₹31,500 मदत (PGS-India प्रमाणपत्रासह)",
+    },
+}
+
+
 def _build_structured_fallback(
     lang: str,
     matched_schemes: List[dict],
@@ -141,33 +227,54 @@ def _build_structured_fallback(
     if not matched_schemes and not rag_chunks:
         return {
             "hi": (
-                "मैं आपको महाराष्ट्र और केंद्र सरकार की योजनाओं, पात्रता, आवश्यक दस्तावेजों और आवेदन प्रक्रिया "
-                "के बारे में सटीक जानकारी दे सकता हूँ। कृपया योजना का नाम (जैसे MahaDBT, नमो शेतकरी, "
-                "लाडकी बहीण, MJPJAY) या अपनी आवश्यकता बताएं।"
+                "मैं आपको भारत और महाराष्ट्र सरकार की कृषि योजनाओं, पात्रता, आवश्यक दस्तावेजों (7/12, खसरा-खतौनी, "
+                "आधार, बैंक पासबुक) और आवेदन प्रक्रिया के बारे में सटीक जानकारी दे सकता हूँ। कृपया योजना का नाम "
+                "(जैसे पीएम-किसान, नमो शेतकरी, PMFBY फसल बीमा, KCC, PM-KUSUM सोलर पंप) या अपनी कृषि आवश्यकता बताएं।"
             ),
             "mr": (
-                "मी तुम्हाला महाराष्ट्र आणि केंद्र सरकारच्या योजना, पात्रता, आवश्यक कागदपत्रे आणि अर्ज प्रक्रियेबद्दल "
-                "अचूक माहिती देऊ शकतो. कृपया योजनेचे नाव (उदा. MahaDBT, नमो शेतकरी, लाडकी बहीण, MJPJAY) "
-                "किंवा तुमची गरज सांगा."
+                "मी तुम्हाला भारत आणि महाराष्ट्र शासनाच्या कृषी योजना, पात्रता, आवश्यक कागदपत्रे (७/१२ उतारा, "
+                "आधार, बँक पासबुक) आणि अर्ज प्रक्रियेबद्दल अचूक माहिती देऊ शकतो. कृपया योजनेचे नाव "
+                "(उदा. पीएम-किसान, नमो शेतकरी, PMFBY पीक विमा, KCC, PM-KUSUM सौर पंप) किंवा तुमची गरज सांगा."
             ),
         }.get(
             lang,
-            "I can explain verified Maharashtra and Central schemes, check your indicative eligibility, "
-            "list required documents, and share official portal links. Ask me about a specific scheme "
-            "(e.g. MahaDBT EBC, Namo Shetkari, Ladki Bahin, MJPJAY) or your category (student, farmer, health).",
+            "I can explain verified agricultural schemes, check your indicative farm eligibility, "
+            "list required documents (7/12, Khasra, Aadhaar, Bank Passbook), and share official portal links. "
+            "Ask me about PM-KISAN, Namo Shetkari, PMFBY crop insurance, KCC, PM-KUSUM solar pumps, or drip irrigation.",
         )
 
     lines: List[str] = []
     header = {
-        "hi": "यहाँ आपके प्रश्न से संबंधित सत्यापित सरकारी योजनाओं की जानकारी है:\n",
-        "mr": "तुमच्या प्रश्नाशी संबंधित प्रमाणित सरकारी योजनांची माहिती खालीलप्रमाणे आहे:\n",
-    }.get(lang, "Here is verified information for the matching government schemes:\n")
+        "hi": "यहाँ आपके प्रश्न से संबंधित सत्यापित कृषि योजनाओं की जानकारी है:\n",
+        "mr": "तुमच्या प्रश्नाशी संबंधित प्रमाणित कृषी योजनांची माहिती खालीलप्रमाणे आहे:\n",
+    }.get(lang, "Here is verified information for the matching agricultural schemes:\n")
     lines.append(header)
+
+    status_labels = {
+        "hi": {
+            "ELIGIBLE": "पात्र (संकेतात्मक)",
+            "POTENTIALLY_ELIGIBLE": "संभावित रूप से पात्र",
+            "NOT_ELIGIBLE": "पात्र नहीं",
+            "INSUFFICIENT_INFO": "अधिक जानकारी आवश्यक",
+        },
+        "mr": {
+            "ELIGIBLE": "पात्र (सूचक)",
+            "POTENTIALLY_ELIGIBLE": "संभाव्यतः पात्र",
+            "NOT_ELIGIBLE": "पात्र नाही",
+            "INSUFFICIENT_INFO": "अधिक माहिती आवश्यक",
+        },
+    }
 
     assess_by_id = {a["scheme_id"]: a for a in assessments}
     for s in matched_schemes:
         sid = s.get("id", "")
-        name = s.get("scheme_name", sid)
+        if lang == "hi":
+            name = s.get("scheme_name_hi") or s.get("scheme_name", sid)
+        elif lang == "mr":
+            name = s.get("scheme_name_mr") or s.get("scheme_name", sid)
+        else:
+            name = s.get("scheme_name", sid)
+
         benefits = s.get("benefits") or s.get("description") or ""
         elig_summary = s.get("eligibility_summary") or ""
         portal = s.get("official_portal_url") or s.get("official_source_url") or ""
@@ -177,17 +284,20 @@ def _build_structured_fallback(
         ]
 
         lines.append(f"• {name}")
-        if benefits:
+        if lang in ("hi", "mr") and sid in _SCHEME_BENEFIT_I18N:
+            lines.append(f"  - लाभ: {_SCHEME_BENEFIT_I18N[sid][lang]}")
+        elif benefits:
             lbl = {"hi": "लाभ", "mr": "लाभ"}.get(lang, "Benefits")
             lines.append(f"  - {lbl}: {benefits[:240]}")
-        if elig_summary:
-            lbl = {"hi": "पात्रता", "mr": "पात्रता"}.get(lang, "Eligibility")
-            lines.append(f"  - {lbl}: {elig_summary[:240]}")
+
+        if elig_summary and lang == "en":
+            lines.append(f"  - Eligibility: {elig_summary[:240]}")
 
         elig = assess_by_id.get(sid)
         if elig:
             status_lbl = {"hi": "आपकी अनुमानित स्थिति", "mr": "तुमची अंदाजे स्थिती"}.get(lang, "Your Indicative Status")
-            lines.append(f"  - {status_lbl}: {elig['overall_status']}")
+            st_val = status_labels.get(lang, {}).get(elig["overall_status"], elig["overall_status"])
+            lines.append(f"  - {status_lbl}: {st_val}")
             if elig.get("conditions"):
                 first_exp = elig["conditions"][0].get("explanation", "")
                 if first_exp:
@@ -223,7 +333,7 @@ async def run_autonomous_chat_agent(
     3. Run deterministic eligibility + document + verification checks
     4. Synthesize grounded explanation via LLM (or structured multilingual fallback)
     """
-    lang = norm_lang(language)
+    lang = detect_message_language(message, language)
     effective_profile = _extract_profile_cues(message, saved_profile)
 
     # 1. Semantic RAG retrieval
@@ -301,8 +411,14 @@ async def run_autonomous_chat_agent(
                 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
 
                 lang_instruction = {
-                    "hi": "Respond strictly in Hindi (Devanagari script). Keep explanations clear and citizen-friendly.",
-                    "mr": "Respond strictly in Marathi (Devanagari script). Keep explanations clear and citizen-friendly.",
+                    "hi": (
+                        "CRITICAL LANGUAGE RULE: You MUST write your ENTIRE response strictly in Hindi (Devanagari script). "
+                        "Translate all scheme details, benefits, eligibility rules, and document names into clear, farmer-friendly Hindi."
+                    ),
+                    "mr": (
+                        "CRITICAL LANGUAGE RULE: You MUST write your ENTIRE response strictly in Marathi (Devanagari script). "
+                        "Translate all scheme details, benefits, eligibility rules, and document names into clear, farmer-friendly Marathi."
+                    ),
                 }.get(lang, "Respond in clear, plain English.")
 
                 scheme_facts = []

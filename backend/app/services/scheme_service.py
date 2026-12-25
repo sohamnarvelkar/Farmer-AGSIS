@@ -81,6 +81,7 @@ def serialize_scheme(s: Scheme) -> Dict[str, Any]:
     return {
         "id": s.id,
         "scheme_name": s.scheme_name,
+        "scheme_name_hi": s.scheme_name_hi,
         "scheme_name_mr": s.scheme_name_mr,
         "department": s.department,
         "administering_authority": s.administering_authority,
